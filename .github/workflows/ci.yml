@@ -7,7 +7,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The server links against Windows APIs and embeds a Windows resource,
+    # so it is built and tested on Windows itself.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -16,9 +18,19 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - uses: actions/setup-go@v5
+      - name: Install Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-pc-windows-msvc
+
+      - uses: actions/cache@v4
         with:
-          go-version-file: go.mod
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Install client tooling
         run: npm ci
@@ -29,16 +41,10 @@ jobs:
       - name: Bundle client
         run: npm run build
 
-      - name: Vet server
-        env:
-          GOOS: windows
-          GOARCH: amd64
-        run: go vet ./...
+      - name: Test server
+        run: cargo test --locked
 
       - name: Build server (amd64 + arm64)
-        env:
-          GOOS: windows
-          CGO_ENABLED: "0"
         run: |
-          GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o Pipatab.exe .
-          GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o Pipatab-arm64.exe .
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          cargo build --release --locked --target aarch64-pc-windows-msvc

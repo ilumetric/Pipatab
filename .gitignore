@@ -4,8 +4,8 @@ pipatab.exe
 Pipatab-*.exe
 Pipatab-*.zip
 
-# Go
-/vendor/
+# Rust
+/target/
 
 # Node
 node_modules/

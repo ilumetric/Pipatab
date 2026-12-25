@@ -1,4 +1,4 @@
-import { encodePenBatch, EvType, FLAG_BARREL, FLAG_CONTACT, FLAG_ERASER, MAX_BATCH, PenSample } from "./protocol.js";
+import { EvType, FLAG_BARREL, FLAG_CONTACT, FLAG_ERASER, MAX_BATCH, PenEncoder, PenSample } from "./protocol.js";
 import { applyLut } from "./curve.js";
 import { Transport, BACKPRESSURE_LIMIT } from "./net.js";
 
@@ -12,6 +12,26 @@ export interface ActiveArea {
     w: number;
     h: number;
 }
+
+/** One measurement window of the capture stage (see PenCapture.takeStats). */
+export interface CaptureStats {
+    /** Move events the browser dispatched per second while the pen was moving. */
+    eventRate: number;
+    /** Pen samples per second carried by those events (coalesced included). */
+    sampleRate: number;
+    /** Mean / worst age of a sample when its event reached JS, in ms. */
+    ageAvg: number;
+    ageMax: number;
+    /** Samples measured — the figures mean little below a few dozen. */
+    samples: number;
+}
+
+// Gaps longer than this are the pen resting, not the browser's dispatch
+// cadence, so they are excluded from the rate figures.
+const STATS_MAX_GAP_MS = 50;
+// A sample "older" than this is a timestamp from a different clock, not a
+// real measurement.
+const STATS_MAX_AGE_MS = 500;
 
 const BUTTON_BARREL = 2; // PointerEvent.buttons bit for the barrel switch
 const BUTTON_ERASER = 32;
@@ -29,7 +49,17 @@ export class PenCapture {
     private enabled = true;
     private wasInContact = false;
     private batch: PenSample[] = [];
+    private encoder = new PenEncoder();
     private lastRawUpdateAt = -Infinity;
+
+    // Capture-stage measurement, accumulated between takeStats() calls.
+    private stLastMoveAt = -Infinity;
+    private stActiveMs = 0;
+    private stEvents = 0;
+    private stSamples = 0;
+    private stAgeSum = 0;
+    private stAgeCount = 0;
+    private stAgeMax = 0;
 
     constructor(
         private surface: HTMLElement,
@@ -62,11 +92,56 @@ export class PenCapture {
     releaseContact(): void {
         if (!this.wasInContact) return;
         this.wasInContact = false;
-        this.transport.sendPen(
-            encodePenBatch([
-                { type: EvType.Cancel, flags: 0, x: 0.5, y: 0.5, pressure: 0, tiltX: 0, tiltY: 0, twist: 0 },
-            ])
-        );
+        this.send([{ type: EvType.Cancel, flags: 0, x: 0.5, y: 0.5, pressure: 0, tiltX: 0, tiltY: 0, twist: 0 }]);
+    }
+
+    /**
+     * Returns the capture measurements gathered since the previous call and
+     * starts a new window. Rates cover only the time the pen was moving.
+     */
+    takeStats(): CaptureStats {
+        const perSec = this.stActiveMs > 0 ? 1000 / this.stActiveMs : 0;
+        const stats: CaptureStats = {
+            eventRate: this.stEvents * perSec,
+            sampleRate: this.stSamples * perSec,
+            ageAvg: this.stAgeCount > 0 ? this.stAgeSum / this.stAgeCount : 0,
+            ageMax: this.stAgeMax,
+            samples: this.stAgeCount,
+        };
+        this.stActiveMs = 0;
+        this.stEvents = 0;
+        this.stSamples = 0;
+        this.stAgeSum = 0;
+        this.stAgeCount = 0;
+        this.stAgeMax = 0;
+        return stats;
+    }
+
+    /**
+     * Records one dispatched Move event: its cadence, and how old each of its
+     * samples already was when JS got to see it. PointerEvent.timeStamp and
+     * performance.now() share a time origin, so the difference is the delay
+     * the browser added between the digitizer sample and this handler.
+     */
+    private measure(e: PointerEvent, coalesced: PointerEvent[] | null): void {
+        const now = performance.now();
+        const count = coalesced && coalesced.length > 0 ? coalesced.length : 1;
+
+        const gap = now - this.stLastMoveAt;
+        this.stLastMoveAt = now;
+        if (gap > 0 && gap < STATS_MAX_GAP_MS) {
+            this.stActiveMs += gap;
+            this.stEvents++;
+            this.stSamples += count;
+        }
+
+        for (let i = 0; i < count; i++) {
+            const age = now - (coalesced && coalesced.length > 0 ? coalesced[i] : e).timeStamp;
+            if (age < 0 || age > STATS_MAX_AGE_MS) continue;
+            this.stAgeSum += age;
+            this.stAgeCount++;
+            if (age > this.stAgeMax) this.stAgeMax = age;
+        }
     }
 
     private bind(): void {
@@ -149,6 +224,8 @@ export class PenCapture {
                 ? e.getCoalescedEvents()
                 : null;
 
+        if (type === EvType.Move) this.measure(e, coalesced);
+
         if (coalesced && coalesced.length > 0) {
             for (const ce of coalesced) {
                 if (this.batch.length >= MAX_BATCH) break;
@@ -185,16 +262,24 @@ export class PenCapture {
         };
     }
 
+    private send(samples: PenSample[], skipWs = false): void {
+        // Samples are only numbered when they can actually leave, so the
+        // server's loss counter never counts frames that were never sent.
+        if (!this.transport.isOnline) return;
+        this.transport.sendPen(this.encoder.encode(samples, this.transport.udpReady), skipWs);
+    }
+
     private flush(type: EvType, contact: boolean): void {
         if (this.batch.length === 0) return;
 
-        // Under backpressure (congested Wi-Fi) drop hover updates — they are
-        // cosmetic. Contact samples always go through: they are the stroke.
-        if (!contact && type === EvType.Move && this.transport.bufferedAmount > BACKPRESSURE_LIMIT) {
-            return;
-        }
+        // Under backpressure (congested Wi-Fi) keep hover updates off the
+        // WebSocket — they are cosmetic and would only deepen the queue.
+        // Contact samples always go through: they are the stroke.
+        const congested =
+            !contact && type === EvType.Move && this.transport.bufferedAmount > BACKPRESSURE_LIMIT;
+        if (congested && !this.transport.udpReady) return;
 
-        this.transport.sendPen(encodePenBatch(this.batch));
+        this.send(this.batch, congested);
 
         if (type === EvType.Down) this.wasInContact = true;
         if (type === EvType.Up || type === EvType.Cancel) this.wasInContact = false;

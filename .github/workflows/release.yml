@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -18,9 +18,11 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - name: Install Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-pc-windows-msvc
 
       - name: Install client tooling
         run: npm ci
@@ -31,18 +33,25 @@ jobs:
       - name: Bundle client
         run: npm run build
 
+      - name: Test server
+        run: cargo test --locked
+
       - name: Build and package (amd64 + arm64)
+        shell: pwsh
         env:
-          GOOS: windows
-          CGO_ENABLED: "0"
+          # Read by build.rs and stamped into the binary.
+          PIPATAB_VERSION: ${{ github.ref_name }}
         run: |
-          for arch in amd64 arm64; do
-            GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X main.version=${{ github.ref_name }}" \
-              -o Pipatab.exe .
-            zip "Pipatab-${{ github.ref_name }}-windows-$arch.zip" Pipatab.exe README.md CHANGELOG.md LICENSE
-            rm Pipatab.exe
-          done
+          $targets = [ordered]@{ amd64 = "x86_64-pc-windows-msvc"; arm64 = "aarch64-pc-windows-msvc" }
+          foreach ($arch in $targets.Keys) {
+            $target = $targets[$arch]
+            cargo build --release --locked --target $target
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Copy-Item "target/$target/release/Pipatab.exe" Pipatab.exe -Force
+            Compress-Archive -Path Pipatab.exe, README.md, CHANGELOG.md, LICENSE `
+              -DestinationPath "Pipatab-$env:PIPATAB_VERSION-windows-$arch.zip"
+            Remove-Item Pipatab.exe
+          }
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

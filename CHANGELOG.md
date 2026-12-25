@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-25
+
+The server is rewritten in Rust and pen data gains a second, loss-tolerant
+transport. Flags and the way you use Pipatab are unchanged.
+
+> If the tablet still has the old page open, reload it once after updating the
+> PC (or close and reopen the Home Screen app). From this version on the page
+> reloads itself when the server it talks to has been updated.
+
+### Added
+
+- UDP transport: every pen sample is now also sent over an unreliable WebRTC
+  data channel, and the server uses whichever copy arrives first. A lost Wi-Fi
+  packet no longer holds back the samples behind it, and each packet repeats
+  the last ~130 ms of samples so a burst of lost packets leaves no hole in the
+  stroke. Falls back to the WebSocket alone, with nothing to configure, when
+  UDP is unavailable (`-no-udp` turns it off). The UDP port is the same number
+  as the TCP one
+- "Latency by stage" card in the settings panel: pen sample rate, browser event
+  rate and capture delay, network delay per transport, how often UDP arrived
+  first, server time per frame and lost samples
+- The mapping follows the display layout: a resolution change, a monitor
+  switched off or rearranged is picked up within two seconds, and a monitor
+  that comes back gets its mapping back
+- `-dry-run` (accept connections and measure without injecting) and `-selftest`
+  (verify that pen injection works on this machine)
+
+### Changed
+
+- The server is rewritten in Rust. The pen injection state machine is ported
+  as it was; the Go implementation is in the history up to v2.1.0
+- The process runs at high priority and the injection thread at time-critical
+  priority, and opts out of Windows 11 background throttling, so heavy CPU
+  load on the PC (rendering, baking) or a minimised console window no longer
+  delays the pen
+- TCP acknowledgements are sent immediately instead of being delayed, which
+  removes a class of stalls on the WebSocket path
+- A tablet that vanishes mid-stroke (out of range, battery) releases the pen
+  on the PC after 10 seconds instead of 20
+- Pen frames carry a sequence number and a send timestamp (protocol frame type
+  `0x02`); page and server must be from the same build, as before
+
+### Fixed
+
+- The eraser now erases. Windows silently ignored the eraser flag unless the
+  pen had entered range inverted, so eraser strokes arrived as ordinary ink
+- Latency (round trip) readout no longer depends on the browser reporting whole
+  milliseconds
+
 ## [2.1.0] - 2026-08-16
 
 ### Added
@@ -49,7 +98,8 @@ TypeScript.
   contact recovery, single-active-session takeover
 - Single-binary distribution: web client embedded via `go:embed`
 
-[Unreleased]: https://github.com/ilumetric/Pipatab/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/ilumetric/Pipatab/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/ilumetric/Pipatab/compare/v2.1.0...v3.0.0
 [2.1.0]: https://github.com/ilumetric/Pipatab/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/ilumetric/Pipatab/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ilumetric/Pipatab/releases/tag/v2.0.0

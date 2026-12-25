@@ -81,9 +81,52 @@
                     <span class="row-value mono" id="conn-host">—</span>
                 </div>
                 <div class="row">
-                    <span class="row-label">Latency</span>
+                    <span class="row-label">Round trip</span>
                     <span class="row-value mono" id="conn-latency">—</span>
                 </div>
+                <div class="row">
+                    <span class="row-label">Transport</span>
+                    <span class="row-value" id="conn-transport">—</span>
+                </div>
+            </section>
+
+            <section class="card" id="card-latency">
+                <div class="card-title">Latency by stage</div>
+                <div class="row">
+                    <span class="row-label">Pencil samples</span>
+                    <span class="row-value mono" id="cap-samples">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Browser events</span>
+                    <span class="row-value mono" id="cap-events">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Capture delay</span>
+                    <span class="row-value mono" id="cap-delay">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Network · WebSocket</span>
+                    <span class="row-value mono" id="net-ws">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Network · UDP</span>
+                    <span class="row-value mono" id="net-udp">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">UDP arrived first</span>
+                    <span class="row-value mono" id="net-udp-first">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Server</span>
+                    <span class="row-value mono" id="srv-time">—</span>
+                </div>
+                <div class="row">
+                    <span class="row-label">Lost samples</span>
+                    <span class="row-value mono" id="net-lost">—</span>
+                </div>
+                <p class="hint">Keep the Pencil moving over the pad to measure. Capture delay is how old a
+                    sample is when the browser hands it over. Network shows the delay above the best case;
+                    every sample is sent both ways and the PC uses whichever copy arrives first.</p>
             </section>
 
             <section class="card">

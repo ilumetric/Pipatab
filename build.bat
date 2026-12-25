@@ -1,5 +1,5 @@
 @echo off
-REM Build Pipatab: bundle the web client, then compile the Go server.
+REM Build Pipatab: bundle the web client, then compile the Rust server.
 
 if not exist node_modules (
     echo Installing web build tools...
@@ -15,11 +15,17 @@ echo Bundling client...
 call npm run --silent build
 if %ERRORLEVEL% neq 0 exit /b 1
 
-set VERSION=dev
-for /f "delims=" %%v in ('git describe --tags --always --dirty 2^>nul') do set VERSION=%%v
+set PIPATAB_VERSION=dev
+for /f "delims=" %%v in ('git describe --tags --always --dirty 2^>nul') do set PIPATAB_VERSION=%%v
 
-echo Building server %VERSION%...
-go build -trimpath -ldflags "-s -w -X main.version=%VERSION%" -o Pipatab.exe .
+echo Building server %PIPATAB_VERSION%...
+cargo build --release --locked
 if %ERRORLEVEL% neq 0 exit /b 1
 
-echo Build complete: Pipatab.exe (%VERSION%)
+copy /y target\release\Pipatab.exe Pipatab.exe >nul
+if %ERRORLEVEL% neq 0 (
+    echo Could not replace Pipatab.exe - is it still running?
+    exit /b 1
+)
+
+echo Build complete: Pipatab.exe (%PIPATAB_VERSION%)

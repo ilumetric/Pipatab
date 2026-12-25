@@ -1,4 +1,4 @@
-import { MonitorInfo } from "./protocol.js";
+import { LinkStats, MonitorInfo, StageStats } from "./protocol.js";
 import { buildLut, CURVE_PRESETS, PressureCurve } from "./curve.js";
 import { loadSettings, saveSettings, Settings } from "./settings.js";
 import { ConnState, Transport } from "./net.js";
@@ -53,6 +53,8 @@ window.addEventListener("DOMContentLoaded", () => {
         onVersion: (v) => {
             $("panel-version").textContent = `Pipatab ${v} · settings live on this iPad`;
         },
+        onUdp: handleUdp,
+        onStats: handleStats,
     });
     const pen = new PenCapture(pad, transport, buildLut(settings.curve));
     pen.setHoverEnabled(settings.hoverEnabled);
@@ -62,7 +64,14 @@ window.addEventListener("DOMContentLoaded", () => {
     // --- Connection state UI ---
     function handleState(state: ConnState, attempt: number): void {
         statusDot.className = state === "online" ? "online" : state === "connecting" ? "connecting" : state;
-        if (state !== "online") statusLatency.textContent = "";
+        if (state !== "online") {
+            statusLatency.textContent = "";
+            $("conn-transport").textContent = "—";
+        } else {
+            $("conn-transport").textContent = "WebSocket";
+            lostTotal = 0;
+            samplesTotal = 0;
+        }
         $("conn-status").textContent =
             state === "online"
                 ? "Connected"
@@ -247,6 +256,57 @@ window.addEventListener("DOMContentLoaded", () => {
         pressureMapped.style.width = `${mapped * 100}%`;
         curveEditor.setLivePressure(raw, true);
     };
+
+    // --- Latency by stage ---
+    // Capture is measured here (what the browser adds before a sample even
+    // reaches the socket); network and server figures come from the PC once
+    // a second while the pen is moving.
+    const capSamples = $("cap-samples");
+    const capEvents = $("cap-events");
+    const capDelay = $("cap-delay");
+    const netWs = $("net-ws");
+    const netUdp = $("net-udp");
+    const netUdpFirst = $("net-udp-first");
+    const srvTime = $("srv-time");
+    const netLost = $("net-lost");
+    const CAPTURE_MIN_SAMPLES = 20;
+    let lostTotal = 0;
+    let samplesTotal = 0;
+
+    window.setInterval(() => {
+        // Always drain so a window never spans the time the panel was closed.
+        const st = pen.takeStats();
+        if (!document.body.classList.contains("panel-open")) return;
+        if (st.samples < CAPTURE_MIN_SAMPLES || st.eventRate <= 0) return; // pen idle: keep last reading
+        capSamples.textContent = `${Math.round(st.sampleRate)} Hz`;
+        capEvents.textContent = `${Math.round(st.eventRate)} Hz`;
+        capDelay.textContent = `avg ${st.ageAvg.toFixed(1)} · max ${st.ageMax.toFixed(1)} ms`;
+    }, 1000);
+
+    function handleUdp(open: boolean): void {
+        if (transport.isOnline) $("conn-transport").textContent = open ? "WebSocket + UDP" : "WebSocket";
+        if (!open) {
+            netUdp.textContent = "—";
+            netUdpFirst.textContent = "—";
+        }
+    }
+
+    function handleStats(st: StageStats): void {
+        lostTotal += st.lost;
+        samplesTotal += st.samples;
+        if (!document.body.classList.contains("panel-open")) return;
+
+        const link = (l: LinkStats) => `avg ${l.avg.toFixed(1)} · max ${l.max.toFixed(1)} ms`;
+        if (st.ws.frames > 0) netWs.textContent = link(st.ws);
+        if (st.udp.frames > 0) {
+            // How often the UDP copy beat the WebSocket copy to the PC.
+            const won = Math.round((100 * st.udp.first) / Math.max(1, st.udp.first + st.ws.first));
+            netUdp.textContent = link(st.udp);
+            netUdpFirst.textContent = `${won}%`;
+        }
+        if (st.samples > 0) srvTime.textContent = `avg ${Math.round(st.srvAvg)} · max ${Math.round(st.srvMax)} µs`;
+        netLost.textContent = `${lostTotal} of ${samplesTotal + lostTotal}`;
+    }
 
     // --- Active area editing ---
     const areaEditor = new AreaEditor(pad, renderer);

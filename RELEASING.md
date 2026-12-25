@@ -23,17 +23,18 @@ tag is pushed. Versions follow [SemVer](https://semver.org/) with a `v` prefix.
    git push origin vX.Y.Z
    ```
 
-The workflow builds the client bundle and the Windows binary with the version
-stamped in (`-X main.version=vX.Y.Z`), packages
-`Pipatab-vX.Y.Z-windows-amd64.zip`, and creates a GitHub Release with
+The workflow builds the client bundle and the Windows binaries (x64 and ARM64)
+with the version stamped in (`PIPATAB_VERSION=vX.Y.Z`, read by `build.rs`),
+packages `Pipatab-vX.Y.Z-windows-<arch>.zip`, and creates a GitHub Release with
 auto-generated notes. Edit the release afterwards to paste the changelog
 section if desired.
 
 ## Version bumping
 
 - The version string lives **only in the git tag** — there is nothing to bump
-  in the source. `main.go` defaults to `dev` and gets the real version injected
-  at build time.
+  in the source (the `version` in `Cargo.toml` is a placeholder). `build.rs`
+  takes `PIPATAB_VERSION` from the environment, falls back to `git describe`,
+  and finally to `dev`.
 - Local builds via `build.bat` stamp `git describe` output (e.g.
   `v2.0.0-3-gabc123-dirty`), so a dev build is always distinguishable from a
   release.
